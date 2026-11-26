@@ -32,6 +32,8 @@ class ProductCard(QDialog):
     def __init__(self, product_id, parent=None):
         super().__init__(parent)
         self.product_id = product_id
+        self.current_name = ""
+        self.current_price = 0.0
 
         # Получаем объект Database из родителя (CatalogPage или MainWindow)
         self.db = getattr(parent, "db", None)
@@ -148,9 +150,11 @@ class ProductCard(QDialog):
                 return
 
             name, price, description, image_path, total_quantity = product
+            self.current_name = str(name)
+            self.current_price = float(price)
 
-            self.name_label.setText(str(name))
-            self.price_label.setText(f"Цена: {float(price):.2f} ₽ (Остаток: {int(total_quantity)})")
+            self.name_label.setText(self.current_name)
+            self.price_label.setText(f"Цена: {self.current_price:.2f} ₽ (Остаток: {int(total_quantity)})")
             self.description_label.setText(str(description) if description else "Описание отсутствует")
 
             pixmap = load_cover(image_path if image_path else None)
@@ -178,14 +182,12 @@ class ProductCard(QDialog):
             self.db.release_connection(conn)
 
     def load_image(self):
-        # 1. Выбор файла (при отмене выходим, старый файл и БД не трогаем)
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Выберите изображение", "", "Images (*.png *.jpg *.jpeg)"
         )
         if not file_path:
             return
 
-        # 2. Проверка корректности изображения через QPixmap
         pixmap = QPixmap(file_path)
         if pixmap.isNull():
             QMessageBox.warning(self, "Ошибка", "Выбранный файл не является корректным изображением")
@@ -195,12 +197,10 @@ class ProductCard(QDialog):
             QMessageBox.critical(self, "Ошибка", "Нет подключения к базе данных")
             return
 
-        # 3. Получение доступного для записи каталога AppLocalDataLocation/images
         app_data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         images_dir = os.path.join(app_data_dir, "images")
         os.makedirs(images_dir, exist_ok=True)
 
-        # 4. Назначение уникального имени UUID и копирование файла
         ext = os.path.splitext(file_path)[1].lower()
         new_filename = f"{uuid.uuid4()}{ext}"
         dest_path = os.path.join(images_dir, new_filename)
@@ -211,7 +211,6 @@ class ProductCard(QDialog):
             QMessageBox.critical(self, "Ошибка", f"Не удалось скопировать файл: {e}")
             return
 
-        # 5. Параметризованный UPDATE и commit (при ошибке — rollback и удаление новой копии)
         conn = self.db.get_connection()
         if conn is None:
             if os.path.exists(dest_path):
@@ -236,7 +235,6 @@ class ProductCard(QDialog):
         finally:
             self.db.release_connection(conn)
 
-        # 6. Установка нового изображения в QLabel после успешного сохранения
         _PIXMAP_CACHE[dest_path] = pixmap
         scaled_pixmap = pixmap.scaled(
             150, 150,
@@ -247,4 +245,23 @@ class ProductCard(QDialog):
         QMessageBox.information(self, "Успех", "Изображение успешно обновлено")
 
     def add_selected_to_cart(self):
-        QMessageBox.information(self, "Информация", "Корзина будет подключена в РТ 19")
+        quantity = self.quantity_spin.value()
+        if quantity <= 0:
+            QMessageBox.warning(self, "Внимание", "Товара нет в наличии")
+            return
+
+        target = self.window()
+        add_func = getattr(target, "add_to_cart", None)
+
+        if not callable(add_func):
+            parent_obj = self.parent()
+            if isinstance(parent_obj, QWidget):
+                target = parent_obj.window()
+                add_func = getattr(target, "add_to_cart", None)
+
+        if callable(add_func):
+            add_func(self.current_name, quantity, self.current_price, self.product_id)
+            QMessageBox.information(self, "Корзина", f"Товар «{self.current_name}» добавлен в корзину!")
+            self.accept()
+        else:
+            QMessageBox.warning(self, "Ошибка", "Не удалось найти таблицу корзины в главном окне")

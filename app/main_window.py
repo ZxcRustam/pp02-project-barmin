@@ -5,10 +5,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -105,6 +108,32 @@ class MainWindow(QMainWindow):
         self.stacked_widget.setCurrentIndex(0)
         main_layout.addWidget(self.stacked_widget)
 
+        # Таблица корзины
+        self.cart_table = QTableWidget()
+        self.cart_table.setColumnCount(5)
+        self.cart_table.setHorizontalHeaderLabels(["Наименование", "Количество", "Цена", "Сумма", "ID"])
+        self.cart_table.setColumnHidden(4, True)
+        self.cart_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.cart_table.setMaximumHeight(160)
+        main_layout.addWidget(self.cart_table)
+
+        # Панель управления корзиной (Удалить + Итого)
+        cart_controls_layout = QHBoxLayout()
+        cart_controls_layout.setContentsMargins(15, 0, 15, 0)
+
+        self.remove_cart_btn = QPushButton("Удалить")
+        self.remove_cart_btn.setStyleSheet(BUTTON_STYLE)
+        self.remove_cart_btn.clicked.connect(self.remove_from_cart)
+        cart_controls_layout.addWidget(self.remove_cart_btn)
+
+        cart_controls_layout.addStretch()
+
+        self.total_label = QLabel("Итого: 0.00 ₽")
+        self.total_label.setStyleSheet("font-size: 15px; font-weight: bold; color: #1A237E;")
+        cart_controls_layout.addWidget(self.total_label)
+
+        main_layout.addLayout(cart_controls_layout)
+
         bottom_layout = QHBoxLayout()
         bottom_layout.setContentsMargins(15, 5, 15, 10)
 
@@ -127,6 +156,36 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(bottom_layout)
 
         self.setWindowTitle(WINDOW_TITLES[0])
+
+    def add_to_cart(self, name, quantity, price, product_id):
+        row = self.cart_table.rowCount()
+        self.cart_table.insertRow(row)
+        self.cart_table.setItem(row, 0, QTableWidgetItem(str(name)))
+        self.cart_table.setItem(row, 1, QTableWidgetItem(str(quantity)))
+        self.cart_table.setItem(row, 2, QTableWidgetItem(f"{float(price):.2f}"))
+        self.cart_table.setItem(row, 3, QTableWidgetItem(f"{float(quantity) * float(price):.2f}"))
+        self.cart_table.setItem(row, 4, QTableWidgetItem(str(product_id)))  # скрытая колонка ID
+        self.update_total()
+
+    def remove_from_cart(self):
+        row = self.cart_table.currentRow()
+        if row >= 0:
+            self.cart_table.removeRow(row)
+        self.update_total()
+
+    def update_total(self):
+        if self.cart_table.rowCount() == 0:
+            self.total_label.setText("Итого: 0 ₽")
+            return
+
+        total = 0.0
+        for row in range(self.cart_table.rowCount()):
+            item = self.cart_table.item(row, 3)
+            if item is not None:
+                total += float(item.text())
+        self.total_label.setText(f"Итого: {int(total) if total.is_integer() else total} ₽")
+
+
 
     def handle_manager_click(self):
         self.switch_page(2)
