@@ -223,7 +223,7 @@ class MainWindow(QMainWindow):
                 total += float(item.text())
         self.total_label.setText(f"Итого: {int(total) if total.is_integer() else total} ₽")
 
-    # Задания 1, 2, 3: Сохранение заказа и состава заказа (commit / rollback)
+    # Оформление заказа с проверкой остатков и обновлением stock_items
     def confirm_order(self, user_id):
         if self.cart_table.rowCount() == 0:
             QMessageBox.warning(self, "Внимание", "Корзина пуста!")
@@ -237,7 +237,29 @@ class MainWindow(QMainWindow):
         try:
             cursor = conn.cursor()
 
-            # Задание 1.1: INSERT INTO orders
+            # Задание 1.1 (часть 1): Проверка остатков перед созданием заказа и UPDATE
+            for row in range(self.cart_table.rowCount()):
+                id_item = self.cart_table.item(row, 4)
+                qty_item = self.cart_table.item(row, 1)
+                if id_item is None or qty_item is None:
+                    continue
+
+                product_id = int(id_item.text())
+                quantity = int(qty_item.text())
+
+                cursor.execute(
+                    "SELECT COALESCE(SUM(quantity), 0) FROM stock_items WHERE product_id = %s",
+                    (product_id,)
+                )
+                stock_row = cursor.fetchone()
+                stock = stock_row[0] if stock_row is not None else 0
+
+                if stock < quantity:
+                    QMessageBox.critical(self, "Ошибка", f"Недостаточно товара (ID {product_id}) на складе")
+                    cursor.close()
+                    return
+
+            # Создание заказа (orders)
             cursor.execute(
                 "INSERT INTO orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id",
                 (date.today(), user_id, "Новый")
@@ -247,7 +269,7 @@ class MainWindow(QMainWindow):
                 raise Exception("Не удалось получить order_id")
             order_id = row_data[0]
 
-            # Задание 2.1: INSERT INTO order_items для каждой строки корзины
+            # Сохранение состава заказа (order_items) и списание остатков (stock_items)
             for row in range(self.cart_table.rowCount()):
                 id_item = self.cart_table.item(row, 4)
                 qty_item = self.cart_table.item(row, 1)
@@ -265,12 +287,26 @@ class MainWindow(QMainWindow):
                     (order_id, product_id, quantity, price)
                 )
 
-            # Задание 3.1: Фиксация транзакции
+                # Задание 2.1: UPDATE stock_items внутри цикла
+                cursor.execute(
+                    "UPDATE stock_items SET quantity = quantity - %s WHERE product_id = %s",
+                    (quantity, product_id)
+                )
+
+                # Задание 1.1 (часть 2): Проверка rowcount после UPDATE
+                if cursor.rowcount == 0:
+                    QMessageBox.warning(self, "Ошибка", f"Нет остатков для товара (ID {product_id})")
+                    conn.rollback()
+                    cursor.close()
+                    return
+
+            # Фиксация транзакции
             conn.commit()
             cursor.close()
 
             self.cart_table.setRowCount(0)
             self.update_total()
+            self.refresh_catalog()
             QMessageBox.information(self, "Успех", f"Заказ №{order_id} успешно оформлен!")
 
         except Exception as e:
