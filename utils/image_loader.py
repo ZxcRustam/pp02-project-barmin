@@ -12,6 +12,14 @@ def load_cover(image_path):
         return _PIXMAP_CACHE[cache_key]
 
     if image_path:
+        # Сначала проверяем, передан ли полный путь (из AppLocalDataLocation)
+        if os.path.isabs(image_path) and os.path.exists(image_path):
+            pixmap = QPixmap(image_path)
+            if not pixmap.isNull():
+                _PIXMAP_CACHE[cache_key] = pixmap
+                return pixmap
+
+        # Иначе ищем в стандартной папке resources
         full_path = os.path.join(str(RESOURCES_DIR), image_path)
         if os.path.exists(full_path):
             pixmap = QPixmap(full_path)

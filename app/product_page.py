@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
+import os
+import shutil
+import uuid
 import psycopg2
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel,
+    QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QStandardPaths
+from PySide6.QtGui import QPixmap
 from styles import BUTTON_STYLE, COMBO_STYLE, PAGE_TITLE_STYLE
-from utils.image_loader import load_cover
+from utils.image_loader import load_cover, _PIXMAP_CACHE
 
 
 class ProductPage(QWidget):
@@ -35,7 +39,6 @@ class ProductCard(QDialog):
             repo = getattr(parent, "products_repo", None)
             self.db = getattr(repo, "db", None)
 
-
         self.setWindowTitle("Карточка товара")
         self.resize(420, 480)
         self.setStyleSheet("QDialog { background-color: #FFFFFF; font-family: Calibri; }")
@@ -51,6 +54,12 @@ class ProductCard(QDialog):
         self.image_label = QLabel()
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.image_label)
+
+        # Кнопка загрузки изображения
+        self.load_image_button = QPushButton("Загрузить изображение")
+        self.load_image_button.setStyleSheet(BUTTON_STYLE)
+        self.load_image_button.clicked.connect(self.load_image)
+        layout.addWidget(self.load_image_button)
 
         # Наименование
         self.name_label = QLabel(f"Товар ID {self.product_id}")
@@ -144,7 +153,6 @@ class ProductCard(QDialog):
             self.price_label.setText(f"Цена: {float(price):.2f} ₽ (Остаток: {int(total_quantity)})")
             self.description_label.setText(str(description) if description else "Описание отсутствует")
 
-            # Если image_path пустой -> load_cover(None) вернет picture.png
             pixmap = load_cover(image_path if image_path else None)
             if not pixmap.isNull():
                 pixmap = pixmap.scaled(
@@ -154,7 +162,6 @@ class ProductCard(QDialog):
                 )
             self.image_label.setPixmap(pixmap)
 
-            # Настройка максимума QSpinBox и блокировка кнопки при нулевом остатке
             qty = int(total_quantity)
             if qty <= 0:
                 self.quantity_spin.setMinimum(0)
@@ -169,6 +176,75 @@ class ProductCard(QDialog):
             QMessageBox.critical(self, "Ошибка БД", f"Ошибка загрузки товара: {e}")
         finally:
             self.db.release_connection(conn)
+
+    def load_image(self):
+        # 1. Выбор файла (при отмене выходим, старый файл и БД не трогаем)
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Выберите изображение", "", "Images (*.png *.jpg *.jpeg)"
+        )
+        if not file_path:
+            return
+
+        # 2. Проверка корректности изображения через QPixmap
+        pixmap = QPixmap(file_path)
+        if pixmap.isNull():
+            QMessageBox.warning(self, "Ошибка", "Выбранный файл не является корректным изображением")
+            return
+
+        if self.db is None:
+            QMessageBox.critical(self, "Ошибка", "Нет подключения к базе данных")
+            return
+
+        # 3. Получение доступного для записи каталога AppLocalDataLocation/images
+        app_data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        images_dir = os.path.join(app_data_dir, "images")
+        os.makedirs(images_dir, exist_ok=True)
+
+        # 4. Назначение уникального имени UUID и копирование файла
+        ext = os.path.splitext(file_path)[1].lower()
+        new_filename = f"{uuid.uuid4()}{ext}"
+        dest_path = os.path.join(images_dir, new_filename)
+
+        try:
+            shutil.copy2(file_path, dest_path)
+        except OSError as e:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось скопировать файл: {e}")
+            return
+
+        # 5. Параметризованный UPDATE и commit (при ошибке — rollback и удаление новой копии)
+        conn = self.db.get_connection()
+        if conn is None:
+            if os.path.exists(dest_path):
+                os.remove(dest_path)
+            QMessageBox.critical(self, "Ошибка", "Не удалось получить соединение с БД")
+            return
+
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE products SET image_path = %s WHERE product_id = %s",
+                (dest_path, self.product_id)
+            )
+            conn.commit()
+            cursor.close()
+        except psycopg2.Error as e:
+            conn.rollback()
+            if os.path.exists(dest_path):
+                os.remove(dest_path)
+            QMessageBox.critical(self, "Ошибка БД", f"Ошибка обновления БД: {e}")
+            return
+        finally:
+            self.db.release_connection(conn)
+
+        # 6. Установка нового изображения в QLabel после успешного сохранения
+        _PIXMAP_CACHE[dest_path] = pixmap
+        scaled_pixmap = pixmap.scaled(
+            150, 150,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation
+        )
+        self.image_label.setPixmap(scaled_pixmap)
+        QMessageBox.information(self, "Успех", "Изображение успешно обновлено")
 
     def add_selected_to_cart(self):
         QMessageBox.information(self, "Информация", "Корзина будет подключена в РТ 19")
