@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+from datetime import date
 from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QStackedWidget,
@@ -118,7 +120,7 @@ class MainWindow(QMainWindow):
         self.cart_table.setMaximumHeight(160)
         main_layout.addWidget(self.cart_table)
 
-        # Панель управления корзиной (Изменить количество + Удалить + Итого)
+        # Панель управления корзиной (Изменить количество + Удалить + Итого + Подтвердить заказ)
         cart_controls_layout = QHBoxLayout()
         cart_controls_layout.setContentsMargins(15, 0, 15, 0)
 
@@ -148,6 +150,11 @@ class MainWindow(QMainWindow):
         self.total_label.setStyleSheet("font-size: 15px; font-weight: bold; color: #1A237E;")
         cart_controls_layout.addWidget(self.total_label)
 
+        self.confirm_order_btn = QPushButton("Подтвердить заказ")
+        self.confirm_order_btn.setStyleSheet(BUTTON_STYLE)
+        self.confirm_order_btn.clicked.connect(lambda: self.confirm_order(self.user_id))
+        cart_controls_layout.addWidget(self.confirm_order_btn)
+
         main_layout.addLayout(cart_controls_layout)
 
         bottom_layout = QHBoxLayout()
@@ -173,7 +180,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(WINDOW_TITLES[0])
 
-    # Задание 1: Добавление товара в корзину
+    # Добавление товара в корзину
     def add_to_cart(self, name, quantity, price, product_id):
         row = self.cart_table.rowCount()
         self.cart_table.insertRow(row)
@@ -184,7 +191,7 @@ class MainWindow(QMainWindow):
         self.cart_table.setItem(row, 4, QTableWidgetItem(str(product_id)))  # скрытая
         self.update_total()
 
-    # Задание 2: Изменение количества товара
+    # Изменение количества товара
     def change_quantity(self):
         row = self.cart_table.currentRow()
         if row >= 0:
@@ -196,14 +203,14 @@ class MainWindow(QMainWindow):
                 self.cart_table.setItem(row, 3, QTableWidgetItem(str(new_quantity * price)))
                 self.update_total()
 
-    # Задание 3: Удаление товара из корзины
+    # Удаление товара из корзины
     def remove_from_cart(self):
         row = self.cart_table.currentRow()
         if row >= 0:
             self.cart_table.removeRow(row)
             self.update_total()
 
-    # Задание 4: Подсчёт «Итого» + сброс
+    # Подсчёт «Итого» + сброс
     def update_total(self):
         if self.cart_table.rowCount() == 0:
             self.total_label.setText("Итого: 0 ₽")
@@ -215,6 +222,62 @@ class MainWindow(QMainWindow):
             if item is not None:
                 total += float(item.text())
         self.total_label.setText(f"Итого: {int(total) if total.is_integer() else total} ₽")
+
+    # Задания 1, 2, 3: Сохранение заказа и состава заказа (commit / rollback)
+    def confirm_order(self, user_id):
+        if self.cart_table.rowCount() == 0:
+            QMessageBox.warning(self, "Внимание", "Корзина пуста!")
+            return
+
+        conn = self.db.get_connection()
+        if conn is None:
+            QMessageBox.critical(self, "Ошибка", "Не удалось получить соединение с БД")
+            return
+
+        try:
+            cursor = conn.cursor()
+
+            # Задание 1.1: INSERT INTO orders
+            cursor.execute(
+                "INSERT INTO orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id",
+                (date.today(), user_id, "Новый")
+            )
+            row_data = cursor.fetchone()
+            if row_data is None:
+                raise Exception("Не удалось получить order_id")
+            order_id = row_data[0]
+
+            # Задание 2.1: INSERT INTO order_items для каждой строки корзины
+            for row in range(self.cart_table.rowCount()):
+                id_item = self.cart_table.item(row, 4)
+                qty_item = self.cart_table.item(row, 1)
+                price_item = self.cart_table.item(row, 2)
+
+                if id_item is None or qty_item is None or price_item is None:
+                    continue
+
+                product_id = int(id_item.text())
+                quantity = int(qty_item.text())
+                price = float(price_item.text())
+
+                cursor.execute(
+                    "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (%s, %s, %s, %s)",
+                    (order_id, product_id, quantity, price)
+                )
+
+            # Задание 3.1: Фиксация транзакции
+            conn.commit()
+            cursor.close()
+
+            self.cart_table.setRowCount(0)
+            self.update_total()
+            QMessageBox.information(self, "Успех", f"Заказ №{order_id} успешно оформлен!")
+
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при оформлении заказа: {e}")
+        finally:
+            self.db.release_connection(conn)
 
     def handle_manager_click(self):
         self.switch_page(2)
