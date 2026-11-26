@@ -3,6 +3,7 @@ import os
 import shutil
 import uuid
 import psycopg2
+from psycopg2 import errors
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget
@@ -114,6 +115,12 @@ class ProductCard(QDialog):
         self.add_button.setStyleSheet(BUTTON_STYLE)
         self.add_button.clicked.connect(self.add_selected_to_cart)
         buttons_layout.addWidget(self.add_button)
+
+        # Задание 1.1: Кнопка «Удалить»
+        self.delete_button = QPushButton("Удалить")
+        self.delete_button.setStyleSheet(BUTTON_STYLE)
+        self.delete_button.clicked.connect(self.delete_product)
+        buttons_layout.addWidget(self.delete_button)
 
         close_btn = QPushButton("Закрыть")
         close_btn.setStyleSheet(BUTTON_STYLE)
@@ -265,3 +272,53 @@ class ProductCard(QDialog):
             self.accept()
         else:
             QMessageBox.warning(self, "Ошибка", "Не удалось найти таблицу корзины в главном окне")
+
+    # Задание 2.1: Удаление товара с обработкой ForeignKeyViolation
+    def delete_product(self):
+        reply = QMessageBox.question(
+            self,
+            "Подтверждение",
+            "Удалить товар?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        if self.db is None:
+            QMessageBox.critical(self, "Ошибка", "Нет подключения к базе данных")
+            return
+
+        conn = self.db.get_connection()
+        if conn is None:
+            QMessageBox.critical(self, "Ошибка", "Не удалось получить соединение с БД")
+            return
+
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM stock_items WHERE product_id = %s", (self.product_id,))
+            cursor.execute("DELETE FROM products WHERE product_id = %s", (self.product_id,))
+            conn.commit()
+            cursor.close()
+
+
+            # Обновляем каталог через родителя или главное окно
+            parent_obj = self.parent()
+            load_func = getattr(parent_obj, "load_products", None)
+            if callable(load_func):
+                load_func()
+            else:
+                win_load = getattr(self.window(), "load_products", None)
+                if callable(win_load):
+                    win_load()
+
+            QMessageBox.information(self, "Успех", "Товар удалён")
+            self.accept()
+
+        except errors.ForeignKeyViolation:
+            conn.rollback()
+            QMessageBox.warning(self, "Ошибка", "Товар нельзя удалить: он есть в заказах")
+        except psycopg2.Error as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка БД", f"Ошибка при удалении товара: {e}")
+        finally:
+            self.db.release_connection(conn)
