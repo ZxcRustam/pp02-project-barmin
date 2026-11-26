@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -117,9 +118,24 @@ class MainWindow(QMainWindow):
         self.cart_table.setMaximumHeight(160)
         main_layout.addWidget(self.cart_table)
 
-        # Панель управления корзиной (Удалить + Итого)
+        # Панель управления корзиной (Изменить количество + Удалить + Итого)
         cart_controls_layout = QHBoxLayout()
         cart_controls_layout.setContentsMargins(15, 0, 15, 0)
+
+        qty_label = QLabel("Новое кол-во:")
+        qty_label.setStyleSheet("font-size: 13px; font-weight: bold; color: #2C3E50;")
+        cart_controls_layout.addWidget(qty_label)
+
+        self.change_quantity_spin = QSpinBox()
+        self.change_quantity_spin.setMinimum(1)
+        self.change_quantity_spin.setMaximum(999)
+        self.change_quantity_spin.setStyleSheet("padding: 4px; font-size: 13px;")
+        cart_controls_layout.addWidget(self.change_quantity_spin)
+
+        self.change_qty_btn = QPushButton("Изменить")
+        self.change_qty_btn.setStyleSheet(BUTTON_STYLE)
+        self.change_qty_btn.clicked.connect(self.change_quantity)
+        cart_controls_layout.addWidget(self.change_qty_btn)
 
         self.remove_cart_btn = QPushButton("Удалить")
         self.remove_cart_btn.setStyleSheet(BUTTON_STYLE)
@@ -128,7 +144,7 @@ class MainWindow(QMainWindow):
 
         cart_controls_layout.addStretch()
 
-        self.total_label = QLabel("Итого: 0.00 ₽")
+        self.total_label = QLabel("Итого: 0 ₽")
         self.total_label.setStyleSheet("font-size: 15px; font-weight: bold; color: #1A237E;")
         cart_controls_layout.addWidget(self.total_label)
 
@@ -157,22 +173,37 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(WINDOW_TITLES[0])
 
+    # Задание 1: Добавление товара в корзину
     def add_to_cart(self, name, quantity, price, product_id):
         row = self.cart_table.rowCount()
         self.cart_table.insertRow(row)
         self.cart_table.setItem(row, 0, QTableWidgetItem(str(name)))
         self.cart_table.setItem(row, 1, QTableWidgetItem(str(quantity)))
-        self.cart_table.setItem(row, 2, QTableWidgetItem(f"{float(price):.2f}"))
-        self.cart_table.setItem(row, 3, QTableWidgetItem(f"{float(quantity) * float(price):.2f}"))
-        self.cart_table.setItem(row, 4, QTableWidgetItem(str(product_id)))  # скрытая колонка ID
+        self.cart_table.setItem(row, 2, QTableWidgetItem(str(price)))
+        self.cart_table.setItem(row, 3, QTableWidgetItem(str(quantity * price)))
+        self.cart_table.setItem(row, 4, QTableWidgetItem(str(product_id)))  # скрытая
         self.update_total()
 
+    # Задание 2: Изменение количества товара
+    def change_quantity(self):
+        row = self.cart_table.currentRow()
+        if row >= 0:
+            price_item = self.cart_table.item(row, 2)
+            if price_item is not None:
+                new_quantity = self.change_quantity_spin.value()
+                price = float(price_item.text())
+                self.cart_table.setItem(row, 1, QTableWidgetItem(str(new_quantity)))
+                self.cart_table.setItem(row, 3, QTableWidgetItem(str(new_quantity * price)))
+                self.update_total()
+
+    # Задание 3: Удаление товара из корзины
     def remove_from_cart(self):
         row = self.cart_table.currentRow()
         if row >= 0:
             self.cart_table.removeRow(row)
-        self.update_total()
+            self.update_total()
 
+    # Задание 4: Подсчёт «Итого» + сброс
     def update_total(self):
         if self.cart_table.rowCount() == 0:
             self.total_label.setText("Итого: 0 ₽")
@@ -184,8 +215,6 @@ class MainWindow(QMainWindow):
             if item is not None:
                 total += float(item.text())
         self.total_label.setText(f"Итого: {int(total) if total.is_integer() else total} ₽")
-
-
 
     def handle_manager_click(self):
         self.switch_page(2)
