@@ -120,8 +120,9 @@ class MainWindow(QMainWindow):
         self.cart_table.setMaximumHeight(160)
         main_layout.addWidget(self.cart_table)
 
-        # Панель управления корзиной (Изменить количество + Удалить + Итого + Подтвердить заказ)
-        cart_controls_layout = QHBoxLayout()
+        # Панель управления корзиной (обёрнута в QWidget, чтобы скрывать у Гостя)
+        self.cart_controls_widget = QWidget()
+        cart_controls_layout = QHBoxLayout(self.cart_controls_widget)
         cart_controls_layout.setContentsMargins(15, 0, 15, 0)
 
         qty_label = QLabel("Новое кол-во:")
@@ -155,7 +156,7 @@ class MainWindow(QMainWindow):
         self.confirm_order_btn.clicked.connect(lambda: self.confirm_order(self.user_id))
         cart_controls_layout.addWidget(self.confirm_order_btn)
 
-        main_layout.addLayout(cart_controls_layout)
+        main_layout.addWidget(self.cart_controls_widget)
 
         bottom_layout = QHBoxLayout()
         bottom_layout.setContentsMargins(15, 5, 15, 10)
@@ -237,7 +238,6 @@ class MainWindow(QMainWindow):
         try:
             cursor = conn.cursor()
 
-            # Задание 1.1 (часть 1): Проверка остатков перед созданием заказа и UPDATE
             for row in range(self.cart_table.rowCount()):
                 id_item = self.cart_table.item(row, 4)
                 qty_item = self.cart_table.item(row, 1)
@@ -259,7 +259,6 @@ class MainWindow(QMainWindow):
                     cursor.close()
                     return
 
-            # Создание заказа (orders)
             cursor.execute(
                 "INSERT INTO orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id",
                 (date.today(), user_id, "Новый")
@@ -269,7 +268,6 @@ class MainWindow(QMainWindow):
                 raise Exception("Не удалось получить order_id")
             order_id = row_data[0]
 
-            # Сохранение состава заказа (order_items) и списание остатков (stock_items)
             for row in range(self.cart_table.rowCount()):
                 id_item = self.cart_table.item(row, 4)
                 qty_item = self.cart_table.item(row, 1)
@@ -287,20 +285,17 @@ class MainWindow(QMainWindow):
                     (order_id, product_id, quantity, price)
                 )
 
-                # Задание 2.1: UPDATE stock_items внутри цикла
                 cursor.execute(
                     "UPDATE stock_items SET quantity = quantity - %s WHERE product_id = %s",
                     (quantity, product_id)
                 )
 
-                # Задание 1.1 (часть 2): Проверка rowcount после UPDATE
                 if cursor.rowcount == 0:
                     QMessageBox.warning(self, "Ошибка", f"Нет остатков для товара (ID {product_id})")
                     conn.rollback()
                     cursor.close()
                     return
 
-            # Фиксация транзакции
             conn.commit()
             cursor.close()
 
@@ -338,6 +333,9 @@ class MainWindow(QMainWindow):
 
     def setup_role_interface(self):
         self.catalog_page.apply_role_visibility(self.role_id)
+        is_guest = self.role_id is None
+        self.cart_table.setVisible(not is_guest)
+        self.cart_controls_widget.setVisible(not is_guest)
 
     def handle_logout_click(self):
         if getattr(self, "_logged_out", False) or getattr(self, "_dialog_open", False):
@@ -360,9 +358,9 @@ class MainWindow(QMainWindow):
         stats = self.orders_repo.get_admin_stats()
         if stats:
             total_users, total_products, total_sales = stats
-            u_count: Any = total_users[0] if isinstance(total_users, (tuple, list)) else total_users
-            p_count: Any = total_products[0] if isinstance(total_products, (tuple, list)) else total_products
-            raw_sales: Any = total_sales[0] if isinstance(total_sales, (tuple, list)) else total_sales
+            u_count: Any = total_users if isinstance(total_users, (tuple, list)) else total_users
+            p_count: Any = total_products if isinstance(total_products, (tuple, list)) else total_products
+            raw_sales: Any = total_sales if isinstance(total_sales, (tuple, list)) else total_sales
 
             u_final = int(u_count) if u_count is not None else 0
             p_final = int(p_count) if p_count is not None else 0
@@ -392,7 +390,7 @@ class MainWindow(QMainWindow):
         orders_text = "📋 **Лог продаж системы (Заказы):**\n\n"
         for order in orders:
             o_id, o_date, l_name, f_name, total_sum = order
-            t_sum: Any = total_sum[0] if isinstance(total_sum, (tuple, list)) else total_sum
+            t_sum: Any = total_sum if isinstance(total_sum, (tuple, list)) else total_sum
             f_sum = float(t_sum) if t_sum is not None else 0.0
             orders_text += (
                 f"🔹 Заказ №{o_id} от {o_date} — Клиент: {l_name} {f_name}. — Сумма: {f_sum:.2f} ₽\n"

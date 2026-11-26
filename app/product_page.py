@@ -129,6 +129,19 @@ class ProductCard(QDialog):
 
         layout.addLayout(buttons_layout)
 
+
+                # Скрываем кнопки действий для Гостя
+        parent_obj = self.parent()
+        role_id = getattr(parent_obj, "role_id", None)
+        if role_id is None and isinstance(parent_obj, QWidget):
+            role_id = getattr(parent_obj.window(), "role_id", None)
+
+        if role_id is None:
+            self.load_image_button.setVisible(False)
+            self.add_button.setVisible(False)
+            self.delete_button.setVisible(False)
+
+
     def load_product(self, product_id):
         if self.db is None:
             QMessageBox.critical(self, "Ошибка", "Нет подключения к базе данных")
