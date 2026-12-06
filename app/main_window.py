@@ -202,6 +202,18 @@ class MainWindow(QMainWindow):
         self.btn_page3.clicked.connect(lambda: self.switch_page(2))
         bottom_layout.addWidget(self.btn_page3)
 
+        self.orders_button = QPushButton("Заказы")
+        self.orders_button.setStyleSheet(BUTTON_STYLE)
+        self.orders_button.clicked.connect(lambda: self.switch_page(2))
+        bottom_layout.addWidget(self.orders_button)
+
+        self.add_order_button = QPushButton("Добавить заказ")
+        self.add_order_button.setStyleSheet(BUTTON_STYLE)
+        bottom_layout.addWidget(self.add_order_button)
+
+        self.edit_order_button = QPushButton("Редактировать заказ")
+        self.edit_order_button.setStyleSheet(BUTTON_STYLE)
+        bottom_layout.addWidget(self.edit_order_button)
 
         bottom_layout.addStretch()
         main_layout.addLayout(bottom_layout)
@@ -362,25 +374,43 @@ class MainWindow(QMainWindow):
         self.catalog_page.apply_role_visibility(self.role_id)
 
         if self.role_id == 1:
-            # Администратор
+            # Администратор — показать все кнопки
             self.role_stack.setCurrentIndex(1)
             self.edit_order_btn.show()
+            self.orders_button.show()
+            self.add_order_button.show()
+            self.edit_order_button.show()
             self.cart_table.setVisible(True)
             self.cart_controls_widget.setVisible(True)
             self.btn_page3.setVisible(True)
         elif self.role_id == 2:
-            # Менеджер
+            # Менеджер — показать кнопки менеджера, скрыть админские
             self.role_stack.setCurrentIndex(0)
             self.edit_order_btn.hide()
+            self.orders_button.show()
+            self.add_order_button.show()
+            self.edit_order_button.hide()
             self.cart_table.setVisible(True)
             self.cart_controls_widget.setVisible(True)
             self.btn_page3.setVisible(True)
         else:
-            # Гость — скрываем все кнопки
+            # Гость — скрыть всё
             self.edit_order_btn.hide()
+            self.orders_button.hide()
+            self.add_order_button.hide()
+            self.edit_order_button.hide()
             self.cart_table.setVisible(False)
             self.cart_controls_widget.setVisible(False)
             self.btn_page3.setVisible(False)
+
+        print("Orders button visible:", self.orders_button.isVisible())
+        print("Add button visible:", self.add_order_button.isVisible())
+        print("Edit button visible:", self.edit_order_button.isVisible())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setup_role_interface()
+
 
 
     def handle_logout_click(self):
