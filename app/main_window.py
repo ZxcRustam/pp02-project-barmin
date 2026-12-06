@@ -139,6 +139,34 @@ class MainWindow(QMainWindow):
         self.orders_table.cellClicked.connect(self.on_order_click)
         orders_layout.addWidget(self.orders_table)
         # ---------------------------------------------------
+        # --- Таблица состава заказа и Итого (РТ: Состав заказа) ---
+        orders_layout.addWidget(QLabel("Состав заказа:"))
+
+        self.order_details_table = QTableWidget()
+        self.order_details_table.setColumnCount(5)
+        self.order_details_table.setHorizontalHeaderLabels(["Товар", "Количество", "Цена", "Сумма", "ID"])
+        self.order_details_table.setColumnHidden(4, True)
+        self.order_details_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.order_details_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        orders_layout.addWidget(self.order_details_table)
+        details_bottom_widget = QWidget()
+        details_bottom_layout = QHBoxLayout(details_bottom_widget)
+        details_bottom_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.delete_item_btn = QPushButton("Удалить позицию")
+        self.delete_item_btn.setStyleSheet(BUTTON_STYLE)
+        self.delete_item_btn.clicked.connect(self.delete_order_item)
+        details_bottom_layout.addWidget(self.delete_item_btn)
+
+        details_bottom_layout.addStretch()
+
+        self.order_total_label = QLabel("Итого: 0 ₽")
+        self.order_total_label.setStyleSheet("font-size: 15px; font-weight: bold; color: #1A237E;")
+        details_bottom_layout.addWidget(self.order_total_label)
+
+        orders_layout.addWidget(details_bottom_widget)
+
+        # ------------------------------------------------------------
 
 
         self.stacked_widget.addWidget(self.catalog_page)
@@ -423,16 +451,23 @@ class MainWindow(QMainWindow):
         if item is None:
             return
         order_id = item.data(Qt.ItemDataRole.UserRole)
-        self.show_order_items_dialog(order_id)
+        self.current_order_id = order_id
+        self.load_order_details(order_id)
+        self.load_total(order_id)
 
-    def show_order_items_dialog(self, order_id):
+    def load_order_details(self, order_id):
+        if not order_id:
+            return
+
         conn = self.db.get_connection()
         if conn is None:
             return
         try:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT p.name, oi.quantity, oi.price
+                SELECT COALESCE(p.name, 'Товар удален') AS name,
+                       oi.quantity, oi.price, (oi.quantity * oi.price) AS total,
+                       oi.order_item_id
                 FROM order_items oi
                 LEFT JOIN products p ON oi.product_id = p.product_id
                 WHERE oi.order_id = %s
@@ -440,14 +475,73 @@ class MainWindow(QMainWindow):
             items = cursor.fetchall()
             cursor.close()
 
-            text = f"📦 Состав заказа №{order_id}:\n\n"
-            for name, qty, price in items:
-                text += f"• {name} — {qty} шт. × {float(price):.2f} ₽\n"
-            if not items:
-                text += "Позиции в заказе отсутствуют."
-            QMessageBox.information(self, f"Состав заказа №{order_id}", text)
+            self.order_details_table.setRowCount(len(items))
+            for row, item_data in enumerate(items):
+                name, qty, price, total, item_id = item_data
+                self.order_details_table.setItem(row, 0, QTableWidgetItem(str(name)))
+                self.order_details_table.setItem(row, 1, QTableWidgetItem(str(qty)))
+                self.order_details_table.setItem(row, 2, QTableWidgetItem(f"{float(price):.2f} ₽"))
+                self.order_details_table.setItem(row, 3, QTableWidgetItem(f"{float(total):.2f} ₽"))
+                self.order_details_table.setItem(row, 4, QTableWidgetItem(str(item_id)))
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить состав заказа: {e}")
         finally:
             self.db.release_connection(conn)
+
+    def load_total(self, order_id):
+        if not order_id:
+            return
+
+        conn = self.db.get_connection()
+        if conn is None:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COALESCE(SUM(quantity * price), 0) AS total
+                FROM order_items
+                WHERE order_id = %s
+            """, (order_id,))
+            row_data = cursor.fetchone()
+            total = row_data[0] if row_data is not None else 0
+            cursor.close()
+
+            self.order_total_label.setText(f"Итого: {float(total):.2f} ₽")
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось рассчитать сумму: {e}")
+        finally:
+            self.db.release_connection(conn)
+
+    def delete_order_item(self):
+        row = self.order_details_table.currentRow()
+        order_id = getattr(self, "current_order_id", None)
+        if row < 0 or not order_id:
+            QMessageBox.warning(self, "Внимание", "Выберите позицию для удаления!")
+            return
+
+        id_item = self.order_details_table.item(row, 4)
+        if id_item is None:
+            return
+        order_item_id = int(id_item.text())
+
+        conn = self.db.get_connection()
+        if conn is None:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM order_items WHERE order_item_id = %s", (order_item_id,))
+            conn.commit()
+            cursor.close()
+
+            self.load_order_details(order_id)
+            self.load_total(order_id)
+            self.load_orders()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось удалить позицию: {e}")
+        finally:
+            self.db.release_connection(conn)
+
 
 
     def setup_role_interface(self):
