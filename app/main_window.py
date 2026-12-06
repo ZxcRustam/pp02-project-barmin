@@ -105,6 +105,32 @@ class MainWindow(QMainWindow):
         self.product_page = ProductPage(orders_repo=self.orders_repo)
         self.orders_page = OrdersPage(orders_repo=self.orders_repo)
 
+        self.role_stack = QStackedWidget()
+
+        self.manager_page = QWidget()
+        manager_layout = QVBoxLayout(self.manager_page)
+        manager_layout.addWidget(QLabel("Страница Менеджера"))
+
+        self.admin_page = QWidget()
+        admin_layout = QVBoxLayout(self.admin_page)
+        admin_layout.addWidget(QLabel("Страница Администратора"))
+        self.edit_order_btn = QPushButton("Редактировать заказ")
+        self.edit_order_btn.setStyleSheet(BUTTON_STYLE)
+        admin_layout.addWidget(self.edit_order_btn)
+
+
+        self.role_stack.addWidget(self.manager_page)
+        self.role_stack.addWidget(self.admin_page)
+
+        orders_layout = self.orders_page.layout()
+        if orders_layout is not None:
+            orders_layout.addWidget(self.role_stack)
+        else:
+            orders_layout = QVBoxLayout(self.orders_page)
+            orders_layout.addWidget(self.role_stack)
+
+
+
         self.stacked_widget.addWidget(self.catalog_page)
         self.stacked_widget.addWidget(self.product_page)
         self.stacked_widget.addWidget(self.orders_page)
@@ -171,10 +197,11 @@ class MainWindow(QMainWindow):
         btn_page2.clicked.connect(lambda: self.switch_page(1))
         bottom_layout.addWidget(btn_page2)
 
-        btn_page3 = QPushButton("Стр. 3 (Заказы)")
-        btn_page3.setStyleSheet(BUTTON_STYLE)
-        btn_page3.clicked.connect(lambda: self.switch_page(2))
-        bottom_layout.addWidget(btn_page3)
+        self.btn_page3 = QPushButton("Стр. 3 (Заказы)")
+        self.btn_page3.setStyleSheet(BUTTON_STYLE)
+        self.btn_page3.clicked.connect(lambda: self.switch_page(2))
+        bottom_layout.addWidget(self.btn_page3)
+
 
         bottom_layout.addStretch()
         main_layout.addLayout(bottom_layout)
@@ -333,9 +360,28 @@ class MainWindow(QMainWindow):
 
     def setup_role_interface(self):
         self.catalog_page.apply_role_visibility(self.role_id)
-        is_guest = self.role_id is None
-        self.cart_table.setVisible(not is_guest)
-        self.cart_controls_widget.setVisible(not is_guest)
+
+        if self.role_id == 1:
+            # Администратор
+            self.role_stack.setCurrentIndex(1)
+            self.edit_order_btn.show()
+            self.cart_table.setVisible(True)
+            self.cart_controls_widget.setVisible(True)
+            self.btn_page3.setVisible(True)
+        elif self.role_id == 2:
+            # Менеджер
+            self.role_stack.setCurrentIndex(0)
+            self.edit_order_btn.hide()
+            self.cart_table.setVisible(True)
+            self.cart_controls_widget.setVisible(True)
+            self.btn_page3.setVisible(True)
+        else:
+            # Гость — скрываем все кнопки
+            self.edit_order_btn.hide()
+            self.cart_table.setVisible(False)
+            self.cart_controls_widget.setVisible(False)
+            self.btn_page3.setVisible(False)
+
 
     def handle_logout_click(self):
         if getattr(self, "_logged_out", False) or getattr(self, "_dialog_open", False):
