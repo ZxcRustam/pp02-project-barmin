@@ -5,6 +5,7 @@ from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -129,6 +130,15 @@ class MainWindow(QMainWindow):
             orders_layout = QVBoxLayout(self.orders_page)
             orders_layout.addWidget(self.role_stack)
 
+        # --- Таблица заказов (Задание 1.1 и Задание 3.1) ---
+        self.orders_table = QTableWidget()
+        self.orders_table.setColumnCount(4)
+        self.orders_table.setHorizontalHeaderLabels(["Дата", "ФИО клиента", "Сумма", "Статус"])
+        self.orders_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.orders_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.orders_table.cellClicked.connect(self.on_order_click)
+        orders_layout.addWidget(self.orders_table)
+        # ---------------------------------------------------
 
 
         self.stacked_widget.addWidget(self.catalog_page)
@@ -363,12 +373,82 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(WINDOW_TITLES.get(index, WINDOW_TITLES[0]))
         if index == 0:
             self.refresh_catalog()
+        elif index == 2:
+            self.load_orders()
 
     def refresh_catalog(self):
         self.catalog_page.load_products()
 
     def load_products(self):
         self.catalog_page.load_products()
+
+    def load_orders(self):
+        conn = self.db.get_connection()
+        if conn is None:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT o.order_id, o.order_date,
+                       CONCAT_WS(' ', u.last_name, u.first_name, u.middle_name) AS full_name,
+                       COALESCE(SUM(oi.quantity * oi.price), 0) AS total,
+                       o.status
+                FROM orders o
+                LEFT JOIN users u ON o.user_id = u.user_id
+                LEFT JOIN order_items oi ON o.order_id = oi.order_id
+                GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name, o.status
+                ORDER BY o.order_date DESC
+            """)
+            orders = cursor.fetchall()
+            cursor.close()
+
+            self.orders_table.setRowCount(len(orders))
+            for row, order in enumerate(orders):
+                order_id, order_date, full_name, total, status = order
+
+                date_item = QTableWidgetItem(str(order_date))
+                date_item.setData(Qt.ItemDataRole.UserRole, int(order_id))
+
+                self.orders_table.setItem(row, 0, date_item)
+                self.orders_table.setItem(row, 1, QTableWidgetItem(str(full_name or "Удалённый пользователь")))
+                self.orders_table.setItem(row, 2, QTableWidgetItem(f"{float(total):.2f} ₽"))
+                self.orders_table.setItem(row, 3, QTableWidgetItem(str(status or "Новый")))
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить заказы: {e}")
+        finally:
+            self.db.release_connection(conn)
+
+    def on_order_click(self, row, column):
+        item = self.orders_table.item(row, 0)
+        if item is None:
+            return
+        order_id = item.data(Qt.ItemDataRole.UserRole)
+        self.show_order_items_dialog(order_id)
+
+    def show_order_items_dialog(self, order_id):
+        conn = self.db.get_connection()
+        if conn is None:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT p.name, oi.quantity, oi.price
+                FROM order_items oi
+                LEFT JOIN products p ON oi.product_id = p.product_id
+                WHERE oi.order_id = %s
+            """, (order_id,))
+            items = cursor.fetchall()
+            cursor.close()
+
+            text = f"📦 Состав заказа №{order_id}:\n\n"
+            for name, qty, price in items:
+                text += f"• {name} — {qty} шт. × {float(price):.2f} ₽\n"
+            if not items:
+                text += "Позиции в заказе отсутствуют."
+            QMessageBox.information(self, f"Состав заказа №{order_id}", text)
+        finally:
+            self.db.release_connection(conn)
+
 
     def setup_role_interface(self):
         self.catalog_page.apply_role_visibility(self.role_id)
