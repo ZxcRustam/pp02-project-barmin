@@ -507,8 +507,6 @@ class EditOrderDialog(QDialog):
                 self.db.release_connection(conn)
 
     def save_order(self):
-
-     def save_order(self):
         new_date = self.date_edit.date().toPython()
         user_id = self.client_combo.currentData()
         status = self.status_combo.currentText()
@@ -1166,9 +1164,9 @@ class MainWindow(QMainWindow):
 
     def open_add_order_dialog(self):
         dialog = AddOrderDialog(self.db, self)
-        if dialog.exec():
-            self.switch_page(2)   # переходим на страницу «Заказы»
-            self.load_orders()    # обновляем таблицу заказов с новой строкой
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.switch_page(2)
+            self.load_orders()
 
     def open_edit_order_dialog(self):
         row = self.orders_table.currentRow()
@@ -1182,7 +1180,10 @@ class MainWindow(QMainWindow):
         order_id = item.data(Qt.ItemDataRole.UserRole)
 
         dialog = EditOrderDialog(self.db, order_id, self)
-        dialog.exec()
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_orders()
+
+
 
 
 
