@@ -2,7 +2,7 @@
 import os
 from datetime import date
 from typing import Any
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt,QDate
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QListWidget,
     QLineEdit,
+    QDateEdit,
 )
 
 from app.catalog_page import CatalogPage
@@ -266,6 +267,128 @@ class AddOrderDialog(QDialog):
             if hasattr(self.db, "release_connection") and conn:
                 self.db.release_connection(conn)
 
+class EditOrderDialog(QDialog):
+    def __init__(self, db, order_id, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.order_id = order_id
+        self.setWindowTitle("Редактировать заказ")
+        self.resize(360, 230)
+        self.setup_ui()
+        self.load_order_data()
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(QLabel("Дата заказа:"))
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        layout.addWidget(self.date_edit)
+
+        layout.addWidget(QLabel("Клиент:"))
+        self.client_combo = QComboBox()
+        if self.db:
+            conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+            cursor = None
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT user_id, CONCAT_WS(' ', last_name, first_name) FROM users WHERE role_id = 3")
+                for user in cursor.fetchall():
+                    self.client_combo.addItem(user[1], user[0])
+            except Exception as e:
+                QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить клиентов:\n{e}")
+            finally:
+                if cursor:
+                    cursor.close()
+                if hasattr(self.db, "release_connection") and conn:
+                    self.db.release_connection(conn)
+        layout.addWidget(self.client_combo)
+
+        layout.addWidget(QLabel("Статус:"))
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
+        layout.addWidget(self.status_combo)
+
+        btn_layout = QHBoxLayout()
+        self.save_btn = QPushButton("Сохранить")
+        self.cancel_btn = QPushButton("Отмена")
+
+        self.save_btn.clicked.connect(self.save_order)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.save_btn)
+        btn_layout.addWidget(self.cancel_btn)
+        layout.addLayout(btn_layout)
+
+    def load_order_data(self):
+        if not self.db or not self.order_id:
+            return
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT order_date, user_id, status FROM orders WHERE order_id = %s",
+                (self.order_id,)
+            )
+            order = cursor.fetchone()
+            if order is None:
+                QMessageBox.warning(self, "Ошибка", "Заказ не найден в базе данных!")
+                self.reject()
+                return
+
+            order_date, user_id, status = order
+
+            if order_date:
+                qdate = QDate(order_date.year, order_date.month, order_date.day)
+                self.date_edit.setDate(qdate)
+
+            client_idx = self.client_combo.findData(user_id)
+            if client_idx >= 0:
+                self.client_combo.setCurrentIndex(client_idx)
+
+            if status:
+                status_idx = self.status_combo.findText(status)
+                if status_idx >= 0:
+                    self.status_combo.setCurrentIndex(status_idx)
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить данные заказа:\n{e}")
+            self.reject()
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
+
+    def save_order(self):
+        new_date = self.date_edit.date().toPython()
+        user_id = self.client_combo.currentData()
+        status = self.status_combo.currentText()
+
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE orders SET order_date = %s, user_id = %s, status = %s WHERE order_id = %s",
+                (new_date, user_id, status, self.order_id)
+            )
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Заказ обновлён!")
+            parent_win = self.parent()
+            if parent_win is not None and hasattr(parent_win, "load_orders"):
+                getattr(parent_win, "load_orders")()
+
+            self.accept()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Не удалось обновить заказ:\n{e}")
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
 
 class MainWindow(QMainWindow):
     def __init__(self, role_id=None, full_name=None, user_id=None, db=None):
@@ -346,6 +469,7 @@ class MainWindow(QMainWindow):
         admin_layout = QVBoxLayout(self.admin_page)
         admin_layout.addWidget(QLabel("Страница Администратора"))
         self.edit_order_btn = QPushButton("Редактировать заказ")
+        self.edit_order_btn.clicked.connect(self.open_edit_order_dialog)
         self.edit_order_btn.setStyleSheet(BUTTON_STYLE)
         admin_layout.addWidget(self.edit_order_btn)
 
@@ -483,6 +607,7 @@ class MainWindow(QMainWindow):
 
         self.edit_order_button = QPushButton("Редактировать заказ")
         self.edit_order_button.setStyleSheet(BUTTON_STYLE)
+        self.edit_order_button.clicked.connect(self.open_edit_order_dialog)  # <-- вставь эту строку
         bottom_layout.addWidget(self.edit_order_button)
 
         bottom_layout.addStretch()
@@ -893,5 +1018,19 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.switch_page(2)   # переходим на страницу «Заказы»
             self.load_orders()    # обновляем таблицу заказов с новой строкой
+
+    def open_edit_order_dialog(self):
+        row = self.orders_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Внимание", "Сначала выберите заказ в таблице!")
+            return
+
+        item = self.orders_table.item(row, 0)
+        if item is None:
+            return
+        order_id = item.data(Qt.ItemDataRole.UserRole)
+
+        dialog = EditOrderDialog(self.db, order_id, self)
+        dialog.exec()
 
 
