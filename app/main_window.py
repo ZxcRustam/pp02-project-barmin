@@ -273,19 +273,30 @@ class EditOrderDialog(QDialog):
         self.db = db
         self.order_id = order_id
         self.setWindowTitle("Редактировать заказ")
-        self.resize(360, 230)
+        self.resize(520, 460)
         self.setup_ui()
         self.load_order_data()
+        self.load_order_details()
+        self.load_total()
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
 
+        # --- ЗАДАНИЕ 1: Дата заказа + кнопка «Сохранить дату» ---
         layout.addWidget(QLabel("Дата заказа:"))
+        date_layout = QHBoxLayout()
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
-        layout.addWidget(self.date_edit)
 
+        self.save_date_btn = QPushButton("Сохранить дату")
+        self.save_date_btn.clicked.connect(self.save_date)
+
+        date_layout.addWidget(self.date_edit)
+        date_layout.addWidget(self.save_date_btn)
+        layout.addLayout(date_layout)
+
+        # --- Клиент и статус (из предыдущей РТ) ---
         layout.addWidget(QLabel("Клиент:"))
         self.client_combo = QComboBox()
         if self.db:
@@ -310,9 +321,32 @@ class EditOrderDialog(QDialog):
         self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
         layout.addWidget(self.status_combo)
 
+        # --- ЗАДАНИЕ 2: Таблица состава заказа и удаление позиции ---
+        layout.addWidget(QLabel("Состав заказа:"))
+        self.items_table = QTableWidget()
+        self.items_table.setColumnCount(5)
+        self.items_table.setHorizontalHeaderLabels(["Товар", "Кол-во", "Цена", "Сумма", "ID"])
+        self.items_table.setColumnHidden(4, True)
+        self.items_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.items_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.items_table)
+
+        items_ctrl_layout = QHBoxLayout()
+        self.remove_item_btn = QPushButton("Удалить позицию")
+        self.remove_item_btn.clicked.connect(self.remove_item)
+        items_ctrl_layout.addWidget(self.remove_item_btn)
+
+        items_ctrl_layout.addStretch()
+
+        self.total_label = QLabel("Итого: 0.00 ₽")
+        self.total_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        items_ctrl_layout.addWidget(self.total_label)
+        layout.addLayout(items_ctrl_layout)
+
+        # --- Общие кнопки Сохранить и Отмена ---
         btn_layout = QHBoxLayout()
-        self.save_btn = QPushButton("Сохранить")
-        self.cancel_btn = QPushButton("Отмена")
+        self.save_btn = QPushButton("Сохранить всё")
+        self.cancel_btn = QPushButton("Закрыть / Отмена")
 
         self.save_btn.clicked.connect(self.save_order)
         self.cancel_btn.clicked.connect(self.reject)
@@ -339,10 +373,8 @@ class EditOrderDialog(QDialog):
                 return
 
             order_date, user_id, status = order
-
             if order_date:
-                qdate = QDate(order_date.year, order_date.month, order_date.day)
-                self.date_edit.setDate(qdate)
+                self.date_edit.setDate(QDate(order_date.year, order_date.month, order_date.day))
 
             client_idx = self.client_combo.findData(user_id)
             if client_idx >= 0:
@@ -361,7 +393,122 @@ class EditOrderDialog(QDialog):
             if hasattr(self.db, "release_connection") and conn:
                 self.db.release_connection(conn)
 
+    # ЗАДАНИЕ 1: Сохранение только даты (save_date)
+    def save_date(self):
+        new_date = self.date_edit.date().toPython()
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE orders SET order_date = %s WHERE order_id = %s",
+                (new_date, self.order_id)
+            )
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Дата обновлена!")
+            parent_win = self.parent()
+            if parent_win is not None and hasattr(parent_win, "load_orders"):
+                getattr(parent_win, "load_orders")()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Не удалось обновить дату:\n{e}")
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
+
+    # ЗАДАНИЕ 2: Загрузка состава заказа
+    def load_order_details(self):
+        if not self.db or not self.order_id:
+            return
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COALESCE(p.name, 'Товар удален'), oi.quantity, oi.price,
+                       (oi.quantity * oi.price) AS total, oi.order_item_id
+                FROM order_items oi
+                LEFT JOIN products p ON oi.product_id = p.product_id
+                WHERE oi.order_id = %s
+            """, (self.order_id,))
+            items = cursor.fetchall()
+            self.items_table.setRowCount(len(items))
+            for row, item_data in enumerate(items):
+                name, qty, price, total, item_id = item_data
+                self.items_table.setItem(row, 0, QTableWidgetItem(str(name)))
+                self.items_table.setItem(row, 1, QTableWidgetItem(str(qty)))
+                self.items_table.setItem(row, 2, QTableWidgetItem(f"{float(price):.2f} ₽"))
+                self.items_table.setItem(row, 3, QTableWidgetItem(f"{float(total):.2f} ₽"))
+                self.items_table.setItem(row, 4, QTableWidgetItem(str(item_id)))
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить состав:\n{e}")
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
+
+    # ЗАДАНИЕ 2: Пересчёт суммы заказа
+    def load_total(self):
+        if not self.db or not self.order_id:
+            return
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT COALESCE(SUM(quantity * price), 0) FROM order_items WHERE order_id = %s",
+                (self.order_id,)
+            )
+            row_data = cursor.fetchone()
+            total = row_data[0] if row_data is not None else 0
+            self.total_label.setText(f"Итого: {float(total):.2f} ₽")
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
+
+    # ЗАДАНИЕ 2: Удаление позиции из order_items (remove_item)
+    def remove_item(self):
+        row = self.items_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Внимание", "Выберите позицию в таблице!")
+            return
+
+        id_item = self.items_table.item(row, 4)
+        if id_item is None:
+            return
+        order_item_id = int(id_item.text())
+
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM order_items WHERE order_item_id = %s", (order_item_id,))
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Позиция удалена!")
+
+            self.load_order_details()
+            self.load_total()
+
+            parent_win = self.parent()
+            if parent_win is not None and hasattr(parent_win, "load_orders"):
+                getattr(parent_win, "load_orders")()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Не удалось удалить позицию:\n{e}")
+        finally:
+            if cursor:
+                cursor.close()
+            if hasattr(self.db, "release_connection") and conn:
+                self.db.release_connection(conn)
+
     def save_order(self):
+
+     def save_order(self):
         new_date = self.date_edit.date().toPython()
         user_id = self.client_combo.currentData()
         status = self.status_combo.currentText()
@@ -379,7 +526,6 @@ class EditOrderDialog(QDialog):
             parent_win = self.parent()
             if parent_win is not None and hasattr(parent_win, "load_orders"):
                 getattr(parent_win, "load_orders")()
-
             self.accept()
         except Exception as e:
             conn.rollback()
