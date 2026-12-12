@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import psycopg2
 from datetime import date
 from typing import Any
 from PySide6.QtCore import Qt,QDate
@@ -1224,6 +1225,9 @@ class MainWindow(QMainWindow):
             self.order_details_table.setRowCount(0)
             self.order_total_label.setText("Итого: 0 ₽")
             self.load_orders()
+        except psycopg2.errors.ForeignKeyViolation:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", "Заказ нельзя удалить: в нём есть позиции")
         except Exception as e:
             conn.rollback()
             QMessageBox.critical(self, "Ошибка БД", f"Не удалось удалить заказ:\n{e}")
@@ -1231,5 +1235,10 @@ class MainWindow(QMainWindow):
             if cursor:
                 cursor.close()
             self.db.release_connection(conn)
+
+
+
+
+
 
 
