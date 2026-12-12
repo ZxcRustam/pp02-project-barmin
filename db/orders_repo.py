@@ -65,10 +65,10 @@ class OrdersRepo:
                     TO_CHAR(o.order_date, 'DD.MM.YYYY') AS date, 
                     u.last_name, 
                     u.first_name, 
-                    SUM(oi.quantity * oi.price) AS total_sum
+                    COALESCE(SUM(oi.quantity * oi.price), 0) AS total_sum
                 FROM orders o
                 JOIN users u ON o.user_id = u.user_id
-                JOIN order_items oi ON o.order_id = oi.order_id
+                LEFT JOIN order_items oi ON o.order_id = oi.order_id
                 GROUP BY o.order_id, o.order_date, u.last_name, u.first_name
                 ORDER BY o.order_id DESC
             """)

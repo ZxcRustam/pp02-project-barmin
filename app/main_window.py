@@ -37,6 +37,82 @@ from styles import (
 from utils.messages import show_error, show_info, show_warning_confirm
 
 
+from datetime import date
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout,
+    QLabel, QComboBox, QPushButton, QMessageBox
+)
+
+class AddOrderDialog(QDialog):
+    def __init__(self, db, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.setWindowTitle("Добавить заказ")
+        self.resize(350, 180)
+        self.setup_ui()
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        # QComboBox для клиента
+        layout.addWidget(QLabel("Клиент:"))
+        self.client_combo = QComboBox()
+        if self.db:
+            try:
+                conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+                cursor = conn.cursor()
+                cursor.execute("SELECT user_id, CONCAT_WS(' ', last_name, first_name) FROM users WHERE role_id = 3")
+                for user in cursor.fetchall():
+                    self.client_combo.addItem(user[1], user[0])
+                cursor.close()
+            except Exception as e:
+                QMessageBox.critical(self, "Ошибка БД", f"Не удалось загрузить клиентов:\n{e}")
+        layout.addWidget(self.client_combo)
+
+        # QComboBox для статуса
+        layout.addWidget(QLabel("Статус:"))
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
+        self.status_combo.setCurrentIndex(0)  # по умолчанию «Новый»
+        layout.addWidget(self.status_combo)
+
+        # Кнопки Сохранить и Отмена
+        btn_layout = QHBoxLayout()
+        self.save_btn = QPushButton("Сохранить")
+        self.cancel_btn = QPushButton("Отмена")
+
+        self.save_btn.clicked.connect(self.save_order)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        btn_layout.addWidget(self.save_btn)
+        btn_layout.addWidget(self.cancel_btn)
+        layout.addLayout(btn_layout)
+
+    def save_order(self):
+        user_id = self.client_combo.currentData()
+        status = self.status_combo.currentText()
+
+        if user_id is None:
+            QMessageBox.warning(self, "Внимание", "Выберите клиента!")
+            return
+
+        conn = self.db.get_connection() if hasattr(self.db, "get_connection") else self.db.connection
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id",
+                (date.today(), user_id, status)
+            )
+            order_id = cursor.fetchone()[0]
+            conn.commit()
+            QMessageBox.information(self, "Успех", f"Заказ добавлен (ID: {order_id})")
+            self.accept()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить заказ:\n{e}")
+        finally:
+            cursor.close()
+
 class MainWindow(QMainWindow):
     def __init__(self, role_id=None, full_name=None, user_id=None, db=None):
         super().__init__()
@@ -247,7 +323,9 @@ class MainWindow(QMainWindow):
 
         self.add_order_button = QPushButton("Добавить заказ")
         self.add_order_button.setStyleSheet(BUTTON_STYLE)
+        self.add_order_button.clicked.connect(self.open_add_order_dialog)  
         bottom_layout.addWidget(self.add_order_button)
+
 
         self.edit_order_button = QPushButton("Редактировать заказ")
         self.edit_order_button.setStyleSheet(BUTTON_STYLE)
@@ -654,3 +732,12 @@ class MainWindow(QMainWindow):
             "Функция оформления заказа запущена! База PostgreSQL проверена.",
             title="Покупка",
         )
+
+
+    def open_add_order_dialog(self):
+        dialog = AddOrderDialog(self.db, self)
+        if dialog.exec():
+            self.switch_page(2)   # переходим на страницу «Заказы»
+            self.load_orders()    # обновляем таблицу заказов с новой строкой
+
+
