@@ -618,6 +618,11 @@ class MainWindow(QMainWindow):
         self.edit_order_btn.clicked.connect(self.open_edit_order_dialog)
         self.edit_order_btn.setStyleSheet(BUTTON_STYLE)
         admin_layout.addWidget(self.edit_order_btn)
+        self.delete_order_btn = QPushButton("Удалить заказ")
+        self.delete_order_btn.clicked.connect(self.delete_order)
+        self.delete_order_btn.setStyleSheet(BUTTON_STYLE)
+        admin_layout.addWidget(self.delete_order_btn)
+
 
 
         self.role_stack.addWidget(self.manager_page)
@@ -1178,5 +1183,52 @@ class MainWindow(QMainWindow):
 
         dialog = EditOrderDialog(self.db, order_id, self)
         dialog.exec()
+
+
+
+    def delete_order(self):
+        row = self.orders_table.currentRow()
+        order_id = None
+        if row >= 0:
+            item = self.orders_table.item(row, 0)
+            if item is not None:
+                order_id = item.data(Qt.ItemDataRole.UserRole)
+
+        if not order_id:
+            QMessageBox.warning(self, "Ошибка", "Выберите заказ")
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Удаление",
+            "Вы уверены, что хотите удалить заказ?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        conn = self.db.get_connection()
+        if conn is None:
+            QMessageBox.critical(self, "Ошибка БД", "Нет соединения с базой данных!")
+            return
+
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM order_items WHERE order_id = %s", (order_id,))
+            cursor.execute("DELETE FROM orders WHERE order_id = %s", (order_id,))
+            conn.commit()
+
+            QMessageBox.information(self, "Успех", "Заказ удалён!")
+            self.order_details_table.setRowCount(0)
+            self.order_total_label.setText("Итого: 0 ₽")
+            self.load_orders()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка БД", f"Не удалось удалить заказ:\n{e}")
+        finally:
+            if cursor:
+                cursor.close()
+            self.db.release_connection(conn)
 
 
